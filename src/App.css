@@ -97,10 +97,16 @@ body {
 
 .header-breadcrumbs {
   min-width: 0;
-  max-width: 42vw;
+  margin-inline-end: token('spacing.lg');
+}
+
+.breadcrumb-leaf {
+  display: inline-block;
+  max-width: max(160px, calc(100vw - 980px));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  vertical-align: bottom;
 }
 
 .header-controls {
@@ -112,7 +118,7 @@ body {
 }
 
 .header-group {
-  width: 200px;
+  width: 180px;
 }
 
 /* ---------- Cards ---------- */

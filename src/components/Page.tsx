@@ -95,14 +95,18 @@ export function Page({
     <>
       <PageHeader
         breadcrumbs={
-          <div className="header-breadcrumbs" title={title}>
+          <div className="header-breadcrumbs">
             <Breadcrumbs>
               {parents.map((p) => (
                 <Breadcrumb key={p.href} href={p.href}>
                   {p.label}
                 </Breadcrumb>
               ))}
-              <Breadcrumb>{title}</Breadcrumb>
+              <Breadcrumb>
+                <span className="breadcrumb-leaf" title={title}>
+                  {title}
+                </span>
+              </Breadcrumb>
             </Breadcrumbs>
           </div>
         }

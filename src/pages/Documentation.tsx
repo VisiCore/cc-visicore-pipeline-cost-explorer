@@ -1,29 +1,43 @@
-import { useRef, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, type MouseEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Button, Progress, Prose, TableOfContents, Text } from '@capra/core';
 import { useAppData } from '../state/AppData';
 
+function scrollToHash(rawHash: string) {
+  if (!rawHash || rawHash.length < 2) return;
+  let id = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    /* keep raw id */
+  }
+  const target = document.getElementById(id);
+  if (!target) return;
+  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 export function Documentation() {
   const { profiling, cancelProfiling } = useAppData();
+  const { hash } = useLocation();
   const contentRef = useRef<HTMLElement>(null);
 
-  // Scroll targets live inside `.page-scroll` rather than `window`, so hash clicks scroll explicitly.
-  const handleTocClick = (event: MouseEvent<HTMLElement>) => {
-    const link = (event.target as HTMLElement | null)?.closest('a[href^="#"]');
+  // React Router updates location.hash without scrolling inside `.page-scroll`, so scroll on hash changes.
+  useEffect(() => {
+    if (!hash) return;
+    // Defer one frame so generated TOC heading IDs are guaranteed to be in the DOM on initial load.
+    const raf = window.requestAnimationFrame(() => scrollToHash(hash));
+    return () => window.cancelAnimationFrame(raf);
+  }, [hash]);
+
+  // Also handle re-clicking the already-active TOC heading (where `hash` does not change).
+  const handleTocClick = useCallback((event: MouseEvent<HTMLElement>) => {
+    const link = (event.target as HTMLElement | null)?.closest('a[href]');
     if (!link) return;
-    const href = link.getAttribute('href');
-    if (!href || href.length < 2) return;
-    let id = href.slice(1);
-    try {
-      id = decodeURIComponent(id);
-    } catch {
-      /* keep raw id */
-    }
-    const target = document.getElementById(id);
-    if (!target) return;
-    event.preventDefault();
-    window.history.replaceState(null, '', href);
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
+    const raw = link.getAttribute('href') ?? '';
+    const idx = raw.indexOf('#');
+    if (idx === -1) return;
+    scrollToHash(raw.slice(idx));
+  }, []);
 
   return (
     <div className="page-scroll">
