@@ -90,11 +90,9 @@ export function Functions() {
     [functionRows],
   );
   const findingOptions = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const f of functionRows) for (const x of f.findings) counts.set(x.title, (counts.get(x.title) ?? 0) + 1);
-    return [...counts.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([title, count]) => ({ label: `${title} (${fmtInt(count)})`, value: title }));
+    const titles = new Set<string>();
+    for (const f of functionRows) for (const x of f.findings) titles.add(x.title);
+    return [...titles].sort((a, b) => a.localeCompare(b)).map((title) => ({ label: title, value: title }));
   }, [functionRows]);
 
   const filtered = useMemo(() => {
@@ -125,7 +123,8 @@ export function Functions() {
     // One navigation, so the drawer closes and the filter applies together.
     const next = new URLSearchParams(params);
     next.delete('fn');
-    next.set('finding', encodeURIComponent(title));
+    next.delete('finding');
+    next.append('finding', title);
     setParams(next, { replace: true });
     resetPage();
   };

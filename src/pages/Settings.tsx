@@ -31,8 +31,16 @@ const CUSTOM = 'custom';
 const presetFor = (t: Thresholds) =>
   PRESETS.find((p) => p.value.reviewUs === t.reviewUs && p.value.heavyUs === t.heavyUs)?.key ?? CUSTOM;
 
+/** Formats events/s one core can handle without rounding slow pipelines down to 0. */
+function fmtRate(us: number): string {
+  const rate = 1_000_000 / us;
+  if (rate >= 1000) return fmtInt(Math.round(rate / 100) * 100);
+  if (rate >= 10) return fmtInt(Math.round(rate));
+  return fmtMicros(rate);
+}
+
 /** A cost per event as the events one core could process each second at that cost. */
-const perSecond = (us: number) => (us > 0 ? `${fmtInt(Math.round(1_000_000 / us / 100) * 100)} events per second on one core` : '');
+const perSecond = (us: number) => (us > 0 ? `${fmtRate(us)} events per second on one core` : '');
 
 const MAX_ROWS = 12;
 
@@ -46,11 +54,14 @@ export function Settings() {
 function SettingsForm() {
   const { thresholds, saveThresholds, pipelineRows, groupId } = useAppData();
   const [choice, setChoice] = useState(presetFor(thresholds));
-  const [reviewUs, setReviewUs] = useState(thresholds.reviewUs);
-  const [heavyUs, setHeavyUs] = useState(thresholds.heavyUs);
+  const [reviewUs, setReviewUs] = useState<number | undefined>(thresholds.reviewUs);
+  const [heavyUs, setHeavyUs] = useState<number | undefined>(thresholds.heavyUs);
   const [saving, setSaving] = useState(false);
 
-  const valid = reviewUs > 0 && heavyUs > reviewUs;
+  const reviewValid = reviewUs !== undefined && reviewUs > 0;
+  const heavyPositive = heavyUs !== undefined && heavyUs > 0;
+  const heavyValid = heavyPositive && (!reviewValid || heavyUs > reviewUs);
+  const valid = reviewValid && heavyValid;
   const changed = reviewUs !== thresholds.reviewUs || heavyUs !== thresholds.heavyUs;
   const preset = PRESETS.find((p) => p.key === choice);
 
@@ -58,7 +69,7 @@ function SettingsForm() {
   const measured = useMemo(
     () =>
       pipelineRows
-        .filter((p) => p.usPerEvent !== undefined && p.functionCount > 0)
+        .filter((p) => p.usPerEvent !== undefined && p.activeFunctionCount > 0)
         .sort((a, b) => (b.usPerEvent ?? 0) - (a.usPerEvent ?? 0)),
     [pipelineRows],
   );
@@ -88,34 +99,43 @@ function SettingsForm() {
             item.usPerEvent! < 0.05 ? (
               EMPTY
             ) : (
-              <span className="nowrap">{`${fmtInt(Math.round(1_000_000 / item.usPerEvent! / 100) * 100)} events/s`}</span>
+              <span className="nowrap">{`${fmtRate(item.usPerEvent!)} events/s`}</span>
             ),
         },
         {
           id: 'rating',
           label: 'With this setting',
           render: (_v, item) =>
-            item.usPerEvent! >= heavyUs ? (
-              <Tag size="sm" color="danger">
-                Inefficient
-              </Tag>
-            ) : item.usPerEvent! >= reviewUs ? (
-              <Tag size="sm" color="warning">
-                Review
-              </Tag>
+            !valid ? (
+              EMPTY
+            ) : item.usPerEvent! >= heavyUs! ? (
+              <span className="nowrap">
+                <Tag size="sm" color="danger">
+                  Inefficient
+                </Tag>
+              </span>
+            ) : item.usPerEvent! >= reviewUs! ? (
+              <span className="nowrap">
+                <Tag size="sm" color="warning">
+                  Review
+                </Tag>
+              </span>
             ) : (
-              <Tag size="sm" color="success">
-                Fine
-              </Tag>
+              <span className="nowrap">
+                <Tag size="sm" color="success">
+                  Fine
+                </Tag>
+              </span>
             ),
         },
       ]),
-    [reviewUs, heavyUs],
+    [reviewUs, heavyUs, valid],
   );
 
   const save = async () => {
+    if (!valid) return;
     setSaving(true);
-    const saved = await saveThresholds({ reviewUs, heavyUs });
+    const saved = await saveThresholds({ reviewUs: reviewUs!, heavyUs: heavyUs! });
     setSaving(false);
     if (saved) Toast.success('Rating thresholds saved.');
     else Toast.warning('The thresholds apply for now but could not be saved, so they will reset when you reload.');
@@ -123,7 +143,7 @@ function SettingsForm() {
 
   return (
     <Page title="Settings">
-      <div className="span-6">
+      <div className="span-5">
         <div className="settings-form">
           <div className="drawer-section">
             <Text as="h2" variant="heading-sm">
@@ -162,13 +182,13 @@ function SettingsForm() {
                   <Text color="subtle">Review at</Text>
                 </dt>
                 <dd>
-                  <Text>{`${fmtInt(reviewUs)} µs per event, or slower than ${perSecond(reviewUs)}`}</Text>
+                  <Text>{`${fmtInt(reviewUs)} µs per event, or slower than ${perSecond(reviewUs!)}`}</Text>
                 </dd>
                 <dt>
                   <Text color="subtle">Inefficient at</Text>
                 </dt>
                 <dd>
-                  <Text>{`${fmtInt(heavyUs)} µs per event, or slower than ${perSecond(heavyUs)}`}</Text>
+                  <Text>{`${fmtInt(heavyUs)} µs per event, or slower than ${perSecond(heavyUs!)}`}</Text>
                 </dd>
               </dl>
             </div>
@@ -180,18 +200,25 @@ function SettingsForm() {
               </Text>
               <NumberField
                 label="Review at (µs per event)"
-                helperText={`Slower than ${perSecond(reviewUs)}.`}
+                appearance={reviewValid ? 'default' : 'danger'}
+                helperText={reviewValid ? `Slower than ${perSecond(reviewUs!)}.` : 'Enter a cost greater than 0.'}
                 min={1}
-                value={reviewUs}
-                onChange={(v) => setReviewUs(Number.isFinite(v) ? v : 0)}
+                value={reviewUs ?? Number.NaN}
+                onChange={(v) => setReviewUs(Number.isFinite(v) ? v : undefined)}
               />
               <NumberField
                 label="Inefficient at (µs per event)"
-                appearance={valid ? 'default' : 'danger'}
-                helperText={valid ? `Slower than ${perSecond(heavyUs)}.` : 'This must be higher than the Review cost.'}
+                appearance={heavyValid ? 'default' : 'danger'}
+                helperText={
+                  heavyValid
+                    ? `Slower than ${perSecond(heavyUs!)}.`
+                    : !heavyPositive
+                      ? 'Enter a cost greater than 0.'
+                      : 'This must be higher than the Review cost.'
+                }
                 min={2}
-                value={heavyUs}
-                onChange={(v) => setHeavyUs(Number.isFinite(v) ? v : 0)}
+                value={heavyUs ?? Number.NaN}
+                onChange={(v) => setHeavyUs(Number.isFinite(v) ? v : undefined)}
               />
             </>
           )}
@@ -220,7 +247,7 @@ function SettingsForm() {
         </div>
       </div>
 
-      <div className="span-6">
+      <div className="span-7">
         <div className="drawer-section">
           <Text as="h2" variant="heading-sm">
             {`Your pipelines on this scale${groupId ? `, ${groupId}` : ''}`}

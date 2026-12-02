@@ -93,6 +93,8 @@ export interface PipelineRow {
   name: string;
   pack: string;
   functionCount: number;
+  /** Enabled functions that can actually run (excludes disabled functions). */
+  activeFunctionCount: number;
   findingCount: number;
   highCount: number;
   inEvents?: number;
@@ -166,9 +168,11 @@ interface AppData {
   reload: () => void;
   pipelines: Pipeline[];
   samples: Sample[];
-  /** The group's route table and Sources, used to work out where to capture a pipeline's live events. */
+  /** The group's route table, Sources, Destinations, and loaded Pack routes, used to work out live capture filters. */
   routes: Route[];
   inputs: Input[];
+  outputs: Output[];
+  packRoutes: Record<string, Route[]>;
   /** Worker capacity and load for the selected range; undefined while loading or if unavailable. */
   workerLoad?: WorkerLoad;
   /** Length of the selected time range, in seconds. */
@@ -226,6 +230,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   /** Pack route tables, loaded only for Packs whose pipelines are receiving traffic. */
   const [packRoutes, setPackRoutes] = useState<Record<string, Route[]>>({});
   const [reloadTick, setReloadTick] = useState(0);
+  const [rangeTick, setRangeTick] = useState(0);
   const [bootTick, setBootTick] = useState(0);
   /** The group the UI currently shows; async work started for another group must not commit. */
   const groupRef = useRef<string | undefined>(undefined);
@@ -353,7 +358,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     };
     // `rangeId` stands in for `range`, which is a new object on every change of the same value.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupId, rangeId, reloadTick]);
+  }, [groupId, rangeId, rangeTick, reloadTick]);
 
   // A Pack pipeline's capture filter needs that Pack's routes. Fetching them for every Pack would
   // double the startup requests, so only Packs with pipelines that are receiving events are loaded.
@@ -411,13 +416,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const setRange = useCallback(
     (next: TimeRange) => {
-      if (JSON.stringify(next) === JSON.stringify(range) || !resolveRange(next)) return;
+      if (!resolveRange(next)) return;
+      if (JSON.stringify(next) === JSON.stringify(range)) {
+        // Re-selecting an active relative range refreshes the window up to the current time.
+        if (next.kind === 'relative') setRangeTick((t) => t + 1);
+        return;
+      }
       setRangeState(next);
-      // Don't show the old range's counts under the new range's label while the query runs.
-      setTraffic({});
-      setTrafficLoaded(false);
-      setRouteTraffic([]);
-      setWorkerLoad(undefined);
+      // Keep the previous metrics visible while the new range loads so cards do not unmount or flash empty.
       savePrefs({ groupId, range: next });
     },
     [groupId, range, savePrefs],
@@ -425,13 +431,17 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   // Before a group is selected, the only thing to retry is the startup sequence itself.
   const reload = useCallback(() => {
-    if (groupRef.current) setReloadTick((t) => t + 1);
-    else {
+    if (groupRef.current) {
+      setPackRoutes({});
+      setReloadTick((t) => t + 1);
+    } else {
       setError(undefined);
       setIsLoading(true);
       setBootTick((t) => t + 1);
     }
   }, []);
+
+  const trafficUnknown = trafficLoaded && !trafficError && Object.keys(traffic).length === 0 && pipelines.length > 0;
 
   const { pipelineRows, functionRows, profiledCount, recommendations } = useMemo(() => {
     const fates = computeFates(pipelines, routes, inputs, outputs, routeTraffic, packRoutes);
@@ -443,13 +453,16 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
     for (const p of pipelines) {
       const analyzed = analyzePipeline(p);
+      const activeFunctionCount = analyzed.filter((a) => a.state === 'enabled').length;
       const t = traffic[p.key];
       const saved = profiles[p.key];
       // A stateful pipeline measured with repeated events gave misleading results, so such a profile
       // (from before repeats were ruled out) is treated as if the pipeline had not been profiled.
       const repeated = !!saved && (saved.sourceEvents ?? saved.events) < saved.events;
       const profile =
-        saved && saved.signature === pipelineSignature(p) && !(repeated && isStateful(p)) ? saved : undefined;
+        saved && saved.events > 0 && saved.signature === pipelineSignature(p) && !(repeated && isStateful(p))
+          ? saved
+          : undefined;
       if (profile) profiled++;
       current[p.key] = profile;
       const byIndex = new Map(profile?.functions.map((f) => [f.index, f]));
@@ -467,7 +480,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         const findings = [
           // With only a handful of events reaching a function, its per-event time is mostly timer noise.
           ...(m && usPerEvent !== undefined && share !== undefined && m.eventsIn >= MIN_EVENTS_FOR_FINDINGS
-            ? measuredFindings(usPerEvent, share, profile!.functions.length)
+            ? measuredFindings(usPerEvent, share, profile!.functions.length, thresholds)
             : []),
           ...a.findings,
         ].sort((x, y) => SEVERITY_RANK[y.severity] - SEVERITY_RANK[x.severity]);
@@ -502,14 +515,15 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const usPerEvent = profile ? (profile.totalMs * 1000) / profile.events : undefined;
       const pipelineCpu = profile && t ? (t.inEvents * (profile.totalMs / profile.events)) / 1000 : undefined;
       const move = profile ? suggestMove(p, profile) : undefined;
-      const fate = fates[p.key];
+      const fate = trafficUnknown ? undefined : fates[p.key];
+      const discardedShare = fate?.incomplete ? undefined : fate?.discardedShare;
       const { rating, reasons } = ratePipeline({
-        functionCount: analyzed.length,
+        functionCount: activeFunctionCount,
         // No row for a pipeline means no events, unless the group reports no event counts at all.
         inEvents: t ? t.inEvents : Object.keys(traffic).length > 0 ? 0 : undefined,
         profiled: !!profile,
         usPerEvent,
-        discardedShare: fate?.incomplete ? undefined : fate?.discardedShare,
+        discardedShare,
         move:
           move && profile && profile.totalMs > 0
             ? { share: move.savedMs / profile.totalMs, what: `${p.conf.functions![move.from].id} #${move.from + 1}` }
@@ -527,6 +541,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         name: p.id,
         pack: p.pack ?? '',
         functionCount: analyzed.length,
+        activeFunctionCount,
         findingCount,
         highCount,
         inEvents: t?.inEvents,
@@ -534,8 +549,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         sampleId: sample?.key,
         sampleName: sample?.sampleName,
         sampleIsGuess: !chosen && !!guess,
-        usPerEvent: profile ? (profile.totalMs * 1000) / profile.events : undefined,
-        cpuSeconds: profile && t ? (t.inEvents * (profile.totalMs / profile.events)) / 1000 : undefined,
+        usPerEvent,
+        cpuSeconds: pipelineCpu,
         profiledAt: profile?.at,
         noise: profile?.spread,
         rating,
@@ -545,12 +560,12 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         profileEvents: profile?.events,
         profileSource: profile?.sampleName,
         profileSourceEvents: profile?.sourceEvents,
-        fate: fates[p.key],
-        // With part of the output on paths whose volume isn't measured, a share would be a guess.
-        discardedShare: fates[p.key]?.incomplete ? undefined : fates[p.key]?.discardedShare,
+        fate,
+        // With part of the output on paths whose volume isn't measured (or unknown traffic on Fleets), a share would be a guess.
+        discardedShare,
         wastedCpuSeconds:
-          fates[p.key] && !fates[p.key].incomplete && profile && t
-            ? ((t.inEvents * (profile.totalMs / profile.events)) / 1000) * fates[p.key].discardedShare
+          fate && !fate.incomplete && profile && t
+            ? ((t.inEvents * (profile.totalMs / profile.events)) / 1000) * fate.discardedShare
             : undefined,
         capture: p.pack
           ? packRoutes[p.pack] && capturePlanFor(p, routes, inputs, packRoutes[p.pack], planContext)
@@ -561,9 +576,14 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       pipelineRows: pRows,
       functionRows: fRows,
       profiledCount: profiled,
-      recommendations: recommend({ pipelines, profiles: current, rows: pRows, functions: fRows }),
+      recommendations: recommend({
+        pipelines,
+        profiles: current,
+        rows: pRows.map((r) => ({ ...r, functionCount: r.activeFunctionCount })),
+        functions: fRows,
+      }),
     };
-  }, [pipelines, traffic, profiles, samples, sampleChoice, routes, inputs, outputs, routeTraffic, packRoutes, thresholds]);
+  }, [pipelines, traffic, trafficUnknown, profiles, samples, sampleChoice, routes, inputs, outputs, routeTraffic, packRoutes, thresholds]);
 
   const cancelProfiling = useCallback(() => abortRef.current?.abort(), []);
 
@@ -675,7 +695,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     error,
     warnings,
     trafficError,
-    trafficUnknown: trafficLoaded && !trafficError && Object.keys(traffic).length === 0 && pipelines.length > 0,
+    trafficUnknown,
     recommendations,
     samplesError,
     reload,
@@ -683,6 +703,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     samples,
     routes,
     inputs,
+    outputs,
+    packRoutes,
     workerLoad,
     rangeSeconds,
     thresholds,

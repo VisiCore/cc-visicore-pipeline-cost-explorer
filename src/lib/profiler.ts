@@ -60,12 +60,18 @@ export function pipelineSignature(pipeline: Pipeline): string {
  */
 export function buildEvents(sample: Record<string, unknown>[], repeat = true): Record<string, unknown>[] {
   if (!sample.length) return [];
-  // Measured in UTF-8 bytes, which is what goes over the wire; string length undercounts non-ASCII events.
-  const avgBytes = new TextEncoder().encode(JSON.stringify(sample)).length / sample.length;
-  const budget = Math.max(1, Math.min(TARGET_EVENTS, Math.floor(MAX_BODY_BYTES / Math.max(avgBytes, 1))));
-  const count = repeat ? budget : Math.min(budget, sample.length);
+  // Measured in UTF-8 bytes per event so skewed large events near the front cannot overflow the body budget.
+  const enc = new TextEncoder();
+  const sizes = sample.map((e) => enc.encode(JSON.stringify(e)).length + 1);
+  const maxCount = repeat ? TARGET_EVENTS : Math.min(TARGET_EVENTS, sample.length);
   const events: Record<string, unknown>[] = [];
-  for (let i = 0; i < count; i++) events.push(sample[i % sample.length]);
+  let bytes = 2; // surrounding JSON array brackets
+  for (let i = 0; i < maxCount; i++) {
+    const idx = i % sample.length;
+    if (events.length > 0 && bytes + sizes[idx] > MAX_BODY_BYTES) break;
+    events.push(sample[idx]);
+    bytes += sizes[idx];
+  }
   return events;
 }
 
@@ -134,10 +140,12 @@ export async function gatherEvents(
   }
   // A pipeline run by a Chain function receives what its caller has made of the events by then.
   const through = input.kind === 'capture' ? input.plan.through : undefined;
-  if (through && (through.conf.functions ?? []).some((fn) => fn.id !== 'comment' && !fn.disabled)) {
+  if (through) {
     const upstream: Pipeline = { key: through.id, id: through.id, pack: through.pack, conf: through.conf };
-    source = (await previewPipeline(groupId, upstream, buildEvents(source, false), signal)).items;
-    if (!source.length) throw new Error(`No events were left after running them through ${through.label}`);
+    if ((through.conf.functions ?? []).some((fn) => isActive(fn, upstream))) {
+      source = (await previewPipeline(groupId, upstream, buildEvents(source, false), signal)).items;
+      if (!source.length) throw new Error(`No events were left after running them through ${through.label}`);
+    }
   }
   const events = buildEvents(source, !stateful);
   return {
@@ -447,8 +455,28 @@ export function capturePlanFor(
       ...live.filter((i) => i.connections?.some((c) => c.pipeline === target)).map(fromInput),
     ]);
 
+  // Events heading to a Destination that uses `target` for post-processing (via routes or QuickConnect).
+  const postFilterFor = (target: string): string | undefined => {
+    if (!ctx) return undefined;
+    const destinations = new Set(ctx.outputs.filter((o) => o.pipeline === target).map((o) => o.id));
+    if (!destinations.size) return undefined;
+    const defaultTarget = ctx.outputs.find((o) => o.id === 'default' && o.type === 'default')?.defaultId;
+    const hitsDest = (outId?: string) =>
+      destinations.has(outId ?? 'default') || ((!outId || outId === 'default') && !!defaultTarget && destinations.has(defaultTarget));
+    const names = groupRoutes
+      .filter((r) => !r.disabled && hitsDest(r.output))
+      .map((r) => r.name ?? r.id ?? '')
+      .filter(Boolean);
+    const qc = live.filter((i) => i.connections?.some((c) => hitsDest(c.output))).map(fromInput);
+    return anyOf([
+      ...[...new Set(names)].map((n) => `[].concat(cribl_route || []).includes(${quote(n)})`),
+      ...qc,
+    ]);
+  };
+
   if (pipeline.pack) {
-    const outer = into(`pack:${pipeline.pack}`);
+    const packRef = `pack:${pipeline.pack}`;
+    const outer = into(packRef);
     const inner = anyOf(packRoutes.filter((r) => !r.disabled && r.pipeline === pipeline.id).map((r) => r.filter));
     if (inner && STAGE_FIELDS.test(inner)) {
       // The route reads what an earlier pipeline in the Pack left behind, so the events only exist
@@ -465,6 +493,19 @@ export function capturePlanFor(
       const filter = outer === 'true' ? inner : inner === 'true' ? outer : `(${outer}) && (${inner})`;
       return { filter, level: 1, basis: 'route' };
     }
+    // Pack attached as a Source pre-processing pipeline or Destination post-processing pipeline.
+    if (inner) {
+      const prePack = anyOf(live.filter((i) => i.pipeline === packRef).map(fromInput));
+      if (prePack) {
+        const filter = prePack === 'true' ? inner : inner === 'true' ? prePack : `(${prePack}) && (${inner})`;
+        return { filter, level: 0, basis: 'source' };
+      }
+      const postPack = postFilterFor(packRef);
+      if (postPack) {
+        const filter = postPack === 'true' ? inner : inner === 'true' ? postPack : `(${postPack}) && (${inner})`;
+        return { filter, level: 2, basis: 'destination' };
+      }
+    }
     return ctx && depth < 2 ? chainedPlan(pipeline, groupRoutes, inputs, ctx, depth, inner) : undefined;
   }
 
@@ -476,22 +517,9 @@ export function capturePlanFor(
   if (!ctx) return undefined;
 
   // A Destination's post-processing pipeline: events on their way to that Destination, after the
-  // processing pipeline. They are picked out by the routes that send there.
-  const destinations = new Set(ctx.outputs.filter((o) => o.pipeline === pipeline.id).map((o) => o.id));
-  if (destinations.size) {
-    const names = groupRoutes
-      .filter((r) => !r.disabled && r.output && destinations.has(r.output))
-      .map((r) => r.name ?? r.id ?? '')
-      .filter(Boolean);
-    if (names.length) {
-      return {
-        // Capture filters may not declare anything, so no callbacks: one test per route name.
-        filter: [...new Set(names)].map((n) => `[].concat(cribl_route || []).includes(${quote(n)})`).join(' || '),
-        level: 2,
-        basis: 'destination',
-      };
-    }
-  }
+  // processing pipeline. They are picked out by the routes or QuickConnect links that send there.
+  const post = postFilterFor(pipeline.id);
+  if (post) return { filter: post, level: 2, basis: 'destination' };
   return depth < 2 ? chainedPlan(pipeline, groupRoutes, inputs, ctx, depth) : undefined;
 }
 
@@ -533,7 +561,10 @@ function chainedPlan(
     // One hop only: a caller that is itself chained would need its own caller's events first.
     if (!plan || plan.through) continue;
     const functions = (parent.conf.functions ?? []).slice(0, cut);
-    const viaPack = String(parent.conf.functions![cut].conf?.processor ?? '').startsWith('pack:');
+    const chainFn = parent.conf.functions![cut];
+    // Only events that match the Chain function's own filter enter the chained pipeline.
+    if (!always(chainFn.filter)) functions.push({ id: 'drop', filter: `!(${chainFn.filter!.trim()})`, conf: {} });
+    const viaPack = String(chainFn.conf?.processor ?? '').startsWith('pack:');
     if (viaPack && keep && keep !== 'true') functions.push({ id: 'drop', filter: `!(${keep})`, conf: {} });
     return {
       ...plan,

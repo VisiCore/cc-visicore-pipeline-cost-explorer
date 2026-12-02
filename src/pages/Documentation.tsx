@@ -1,11 +1,50 @@
-import { useRef } from 'react';
-import { Prose, TableOfContents } from '@capra/core';
+import { useRef, type MouseEvent } from 'react';
+import { Button, Progress, Prose, TableOfContents, Text } from '@capra/core';
+import { useAppData } from '../state/AppData';
 
 export function Documentation() {
+  const { profiling, cancelProfiling } = useAppData();
   const contentRef = useRef<HTMLElement>(null);
+
+  // Scroll targets live inside `.page-scroll` rather than `window`, so hash clicks scroll explicitly.
+  const handleTocClick = (event: MouseEvent<HTMLElement>) => {
+    const link = (event.target as HTMLElement | null)?.closest('a[href^="#"]');
+    if (!link) return;
+    const href = link.getAttribute('href');
+    if (!href || href.length < 2) return;
+    let id = href.slice(1);
+    try {
+      id = decodeURIComponent(id);
+    } catch {
+      /* keep raw id */
+    }
+    const target = document.getElementById(id);
+    if (!target) return;
+    event.preventDefault();
+    window.history.replaceState(null, '', href);
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
     <div className="page-scroll">
-      <div className="page-grid doc-grid">
+      <div className="page-grid">
+        {profiling && (
+          <div className="span-12 profiling-bar" role="status" aria-live="polite">
+            <div className="profiling-bar-text">
+              <Text variant="body-sm-semibold">
+                {`Profiling ${profiling.current} (${profiling.done + 1} of ${profiling.total})`}
+              </Text>
+              <Progress
+                aria-label="Profiling progress"
+                size="sm"
+                value={Math.round((profiling.done / profiling.total) * 100)}
+              />
+            </div>
+            <Button variant="secondary" size="sm" onClick={cancelProfiling}>
+              Stop
+            </Button>
+          </div>
+        )}
         <div className="doc-reading">
           <Prose as="article" ref={contentRef}>
             <h1>Pipeline Cost Explorer</h1>
@@ -352,7 +391,7 @@ export function Documentation() {
             </p>
           </Prose>
         </div>
-        <aside className="doc-toc">
+        <aside className="doc-toc" onClick={handleTocClick}>
           <TableOfContents contentRef={contentRef} />
         </aside>
       </div>

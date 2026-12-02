@@ -50,7 +50,18 @@ export function PipelineDetail() {
             </LinkButton>
           ),
         },
-        { id: 'description', label: 'Description', render: (v) => (v as string) || EMPTY },
+        {
+          id: 'description',
+          label: 'Description',
+          render: (v) =>
+            v ? (
+              <span className="desc-cell" title={v as string}>
+                {v as string}
+              </span>
+            ) : (
+              EMPTY
+            ),
+        },
         { id: 'state', label: 'State', allowsSorting: true, render: (_v, item) => STATE_LABEL[item.state] },
         {
           id: 'severityRank',
@@ -136,12 +147,16 @@ export function PipelineDetail() {
     );
   }
 
-  const reduction =
-    pipeline?.inEvents && pipeline.outEvents !== undefined ? 1 - pipeline.outEvents / pipeline.inEvents : undefined;
+  const volumeNote = (() => {
+    if (!pipeline?.inEvents || pipeline.outEvents === undefined) return undefined;
+    const ratio = pipeline.outEvents / pipeline.inEvents;
+    if (ratio > 1.005) return `${fmtMicros(ratio)}× events out`;
+    return `${fmtPercent(Math.max(0, 1 - ratio))} removed`;
+  })();
 
   return (
     <Page title={title} parent={parent}>
-      {pipeline && pipeline.functionCount > 0 && pipeline.rating !== 'idle' && (
+      {pipeline && pipeline.activeFunctionCount > 0 && pipeline.rating !== 'idle' && (
         <div className="span-12 rating-line">
           <RatingTag rating={pipeline.rating} />
           <Text>
@@ -158,27 +173,27 @@ export function PipelineDetail() {
           )}
         </div>
       )}
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Events in"
           value={isLoading ? '--' : fmtInt(pipeline?.inEvents)}
-          note={reduction === undefined ? undefined : `${fmtPercent(Math.max(0, reduction))} removed`}
+          note={volumeNote}
         />
       </div>
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Cost per event"
           value={pipeline?.usPerEvent === undefined ? '--' : `${fmtMicros(pipeline.usPerEvent)} µs`}
         />
       </div>
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Estimated CPU time"
           value={pipeline?.cpuSeconds === undefined ? '--' : `${fmtSeconds(pipeline.cpuSeconds)} s`}
           note={pipeline?.cpuSeconds === undefined ? undefined : fmtCoreShare(pipeline.cpuSeconds, rangeSeconds)}
         />
       </div>
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Findings"
           value={isLoading ? '--' : fmtInt(pipeline?.findingCount)}
@@ -196,7 +211,7 @@ export function PipelineDetail() {
         />
       </div>
 
-      {pipeline?.fate && (pipeline.discardedShare ?? 0) >= 0.5 && pipeline.functionCount > 0 && (
+      {pipeline?.fate && (pipeline.discardedShare ?? 0) >= 0.5 && pipeline.activeFunctionCount > 0 && (
         <div className="span-12">
           <Alert appearance="warning" title="Most of this pipeline's output is discarded downstream">
             {`${fmtPercent(pipeline.discardedShare)} of the events it produces are dropped or sent to a DevNull Destination after it has processed them${
@@ -208,7 +223,7 @@ export function PipelineDetail() {
         </div>
       )}
 
-      {pipeline && pipeline.profiledAt === undefined && pipeline.functionCount > 0 && (
+      {pipeline && pipeline.profiledAt === undefined && pipeline.activeFunctionCount > 0 && (
         <div className="span-12">
           <Alert appearance="info" action={{ label: 'Profile pipeline', onClick: () => setProfileOpen(true) }}>
             This pipeline has not been profiled, so timing columns are empty. Findings come from configuration

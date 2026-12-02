@@ -25,7 +25,7 @@ function ProfileForm({ pipeline, onClose }: { pipeline: PipelineRow; onClose: ()
   const { choice } = source;
 
   const busy = !!profiling;
-  const canRun = !busy && pipeline.functionCount > 0 && !!choice;
+  const canRun = !busy && pipeline.activeFunctionCount > 0 && !!choice;
   const run = () => {
     if (choice?.kind === 'capture') void runProfiles([{ pipelineKey: pipeline.id, capture: choice.plan }]);
     else if (choice?.kind === 'sample')
@@ -41,7 +41,13 @@ function ProfileForm({ pipeline, onClose }: { pipeline: PipelineRow; onClose: ()
 
       <EventSourceFields source={source} />
 
-      {pipeline.functionCount === 0 && <Alert appearance="info">This pipeline has no functions to profile.</Alert>}
+      {pipeline.activeFunctionCount === 0 && (
+        <Alert appearance="info">
+          {pipeline.functionCount === 0
+            ? 'This pipeline has no functions to profile.'
+            : 'All functions in this pipeline are disabled, so there is nothing active to profile.'}
+        </Alert>
+      )}
 
       <dl className="detail-list">
         <dt>

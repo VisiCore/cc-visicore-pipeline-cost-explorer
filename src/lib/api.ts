@@ -172,7 +172,7 @@ export async function listInputs(groupId: string): Promise<Input[]> {
 /** The group's Destinations, read for their type (to recognize ones that discard events). */
 export async function listOutputs(groupId: string): Promise<Output[]> {
   const { items } = await getJson<Items<Output>>(`/m/${enc(groupId)}/system/outputs`);
-  return items.map((o) => ({ id: o.id, type: o.type, pipeline: o.pipeline }));
+  return items.map((o) => ({ id: o.id, type: o.type, defaultId: o.defaultId, pipeline: o.pipeline }));
 }
 
 const groupWhere = (groupId: string) => `__worker_group == '${groupId.replace(/['\\]/g, '\\$&')}'`;

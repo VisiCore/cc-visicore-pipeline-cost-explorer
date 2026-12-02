@@ -13,7 +13,7 @@ Pipeline Cost Explorer is a Cribl app for pipeline performance review. It helps 
   * **Pipeline efficiency ratings**: every pipeline doing work is rated Inefficient, Review, Efficient or Not measured, with the reason and its CPU cost, least efficient first.
   * **Configuration findings** for each function: risky regular expressions, oversized Mask rule sets, regex and CIDR lookups, repeated parsing, late volume reduction, unreachable and disabled functions, and more.
   * **Measured timings** per function, taken by running live-captured events or a saved sample through the pipeline with Cribl's pipeline preview and CPU profiling.
-  * **CPU time estimates** that combine measured time per event with each pipeline's actual event throughput over the last 1 hour to 7 days.
+  * **CPU time estimates** that combine measured time per event with each pipeline's actual event throughput over the selected time range (15 minutes to 30 days, or a custom range).
   * **Discarded output detection**: finds pipelines whose output is dropped or sent to a DevNull Destination downstream.
   * **Top fixes**: specific changes ranked by the CPU time at stake, including functions that would save work if moved earlier.
   * **Check against Worker CPU**: compares estimated pipeline cost with the CPU the Workers' Cribl processes report.

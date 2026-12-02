@@ -228,7 +228,10 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
   const reusable = gathered && !(gathered.repeated && stateful) ? gathered : undefined;
 
   const editingParam = params.get('fn');
-  const editing = editingParam === null ? undefined : draft.find((d) => d.origin === Number(editingParam));
+  const editing =
+    editingParam === null || editingParam === ''
+      ? undefined
+      : draft.find((d) => d.origin === Number(editingParam));
   const edit = (origin?: number) => {
     const next = new URLSearchParams(params);
     if (origin === undefined) next.delete('fn');
@@ -247,10 +250,14 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
       if (from < 0 || to < 0 || to >= list.length) return list;
       const next = [...list];
       const [item] = next.splice(from, 1);
-      next.splice(to, 0, { ...item, moved: true });
-      return next;
+      next.splice(to, 0, { ...item, moved: to !== item.origin });
+      return next.every((d, i) => d.origin === i) ? next.map((d) => ({ ...d, moved: false })) : next;
     });
-  const resetAll = () => setDraft(original.map((fn, origin) => ({ origin, fn })));
+  const resetAll = () => {
+    setDraft(original.map((fn, origin) => ({ origin, fn })));
+    setResult(undefined);
+    setRunError(undefined);
+  };
 
   const run = async (choice: EventChoice) => {
     if (!groupId || abortRef.current) return;
@@ -344,7 +351,18 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
             </LinkButton>
           ),
         },
-        { id: 'description', label: 'Description', render: (v) => (v as string) || EMPTY },
+        {
+          id: 'description',
+          label: 'Description',
+          render: (v) =>
+            v ? (
+              <span className="desc-cell" title={v as string}>
+                {v as string}
+              </span>
+            ) : (
+              EMPTY
+            ),
+        },
         { id: 'state', label: 'State' },
         {
           id: 'changes',
@@ -400,13 +418,13 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
 
       {result && (
         <>
-          <div className="span-3">
+          <div className="span-3 stretch">
             <MetricCard
               label="Cost per event, current"
               value={`${fmtMicros(currentUs)} µs`}
             />
           </div>
-          <div className="span-3">
+          <div className="span-3 stretch">
             <MetricCard
               label="Cost per event, edited"
               value={`${fmtMicros(editedUs)} µs`}
@@ -420,7 +438,7 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
               noteColor={withinNoise ? 'default' : (delta ?? 0) < 0 ? 'success' : 'danger'}
             />
           </div>
-          <div className="span-3">
+          <div className="span-3 stretch">
             <MetricCard
               label="CPU time saved, selected range"
               value={savedSeconds === undefined || withinNoise ? '--' : `${fmtSeconds(savedSeconds)} s`}
@@ -433,7 +451,7 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
               }
             />
           </div>
-          <div className="span-3">
+          <div className="span-3 stretch">
             <MetricCard
               label="Output"
               value={
@@ -599,6 +617,9 @@ function TestBench({ conf, row, name }: { conf: Pipeline; row: PipelineRow; name
             key={`${editing.origin}:${draft.indexOf(editing)}:${JSON.stringify(editing.fn)}`}
             draft={editing}
             original={original[editing.origin]}
+            canMoveEarlier={draft.slice(0, draft.indexOf(editing)).some((d) => d.fn.id !== 'comment')}
+            canMoveLater={draft.slice(draft.indexOf(editing) + 1).some((d) => d.fn.id !== 'comment')}
+            groupDisabled={!!(editing.fn.groupId && conf.conf.groups?.[editing.fn.groupId]?.disabled)}
             onApply={(fn) => {
               update(editing.origin, fn);
               edit(undefined);
@@ -700,12 +721,18 @@ function RunForm({
 function FunctionEditor({
   draft,
   original,
+  canMoveEarlier,
+  canMoveLater,
+  groupDisabled,
   onApply,
   onMove,
   onClose,
 }: {
   draft: DraftFn;
   original: FnConf;
+  canMoveEarlier: boolean;
+  canMoveLater: boolean;
+  groupDisabled: boolean;
   onApply: (fn: FnConf) => void;
   onMove: (direction: -1 | 1) => void;
   onClose: () => void;
@@ -741,6 +768,12 @@ function FunctionEditor({
   return (
     <div className="drawer-stack">
       {draft.fn.description && <Text color="subtle">{draft.fn.description}</Text>}
+      {groupDisabled && (
+        <Alert appearance="info">
+          This function belongs to a disabled function group, so it does not run in either version until that group is
+          enabled in Cribl.
+        </Alert>
+      )}
 
       <TextArea
         label="Filter"
@@ -763,10 +796,10 @@ function FunctionEditor({
       <div className="drawer-section">
         <Text variant="body-md-semibold">Position</Text>
         <div className="button-row">
-          <Button variant="secondary" size="sm" onClick={() => onMove(-1)}>
+          <Button variant="secondary" size="sm" disabled={!canMoveEarlier} onClick={() => onMove(-1)}>
             Move earlier
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => onMove(1)}>
+          <Button variant="secondary" size="sm" disabled={!canMoveLater} onClick={() => onMove(1)}>
             Move later
           </Button>
         </div>

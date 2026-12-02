@@ -39,18 +39,18 @@ export function Overview() {
 
     // The pipelines worth ranking: anything that is doing work, or is flagged.
     const ranked = pipelineRows
-      .filter((p) => p.functionCount > 0 && p.rating !== 'idle')
+      .filter((p) => p.activeFunctionCount > 0 && p.rating !== 'idle')
       .sort((a, b) => b.ratingScore - a.ratingScore);
     const inefficient = ranked.filter((p) => p.rating === 'inefficient').length;
     const review = ranked.filter((p) => p.rating === 'review').length;
 
-    const working = pipelineRows.filter((p) => p.functionCount > 0 && (p.inEvents ?? 0) > 0);
+    const working = pipelineRows.filter((p) => p.activeFunctionCount > 0 && (p.inEvents ?? 0) > 0);
     const unprofiled = working.filter((p) => p.profiledAt === undefined);
     const pipelineEvents = working.reduce((n, p) => n + (p.inEvents ?? 0), 0);
     const unprofiledEvents = unprofiled.reduce((n, p) => n + (p.inEvents ?? 0), 0);
     const withCpu = pipelineRows.filter((p) => p.cpuSeconds !== undefined);
     const wasted = pipelineRows.filter(
-      (p) => (p.discardedShare ?? 0) >= 0.5 && p.functionCount > 0 && (p.inEvents ?? 0) > 0,
+      (p) => (p.discardedShare ?? 0) >= 0.5 && p.activeFunctionCount > 0 && (p.inEvents ?? 0) > 0,
     );
 
     return {
@@ -144,7 +144,7 @@ export function Overview() {
         </div>
       )}
 
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Inefficient pipelines"
           value={isLoading ? '--' : fmtInt(stats.inefficient)}
@@ -156,7 +156,7 @@ export function Overview() {
           }}
         />
       </div>
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Pipeline CPU"
           value={isLoading || stats.estimatedCpu === undefined ? '--' : fmtCoreShare(stats.estimatedCpu, rangeSeconds)}
@@ -169,7 +169,7 @@ export function Overview() {
           }}
         />
       </div>
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Wasted on discarded output"
           value={
@@ -193,7 +193,7 @@ export function Overview() {
           }}
         />
       </div>
-      <div className="span-3">
+      <div className="span-3 stretch">
         <MetricCard
           label="Findings"
           value={isLoading ? '--' : `${fmtInt(stats.high)} high`}
@@ -260,7 +260,7 @@ export function Overview() {
         </div>
       )}
 
-      <div className="span-6">
+      <div className="span-6 stretch">
         <Card>
           <Card.Header>
             <Card.Title>Top fixes</Card.Title>
@@ -287,7 +287,7 @@ export function Overview() {
             ) : (
               <ul className="rank-list">
                 {fixes.map((r) => (
-                  <li key={r.id} className="rank-row">
+                  <li key={r.id} className="rank-row rank-row-two">
                     <div className="rank-row-main">
                       <LinkButton label={`${r.title}, in ${r.where}`} onClick={() => navigate(r.action.href)}>
                         {r.title}
@@ -315,7 +315,7 @@ export function Overview() {
         </Card>
       </div>
 
-      <div className="span-6">
+      <div className="span-6 stretch">
         <Card>
           <Card.Header>
             <Card.Title>Costliest functions</Card.Title>
@@ -373,7 +373,10 @@ export function Overview() {
         </Card>
       </div>
 
-      {!isLoading && workerLoad && workerLoad.workers > 0 && (workerLoad.criblCores || workerLoad.busyCores) && (
+      {!isLoading &&
+        workerLoad &&
+        workerLoad.workers > 0 &&
+        (workerLoad.criblCores !== undefined || workerLoad.busyCores !== undefined) && (
         <div className="span-12">
           <Card>
             <Card.Header>
@@ -417,7 +420,7 @@ function WorkerCheck({
   unmeasuredShare: number | undefined;
 }) {
   // Real CPU from the Workers when they answered; otherwise the hosts' load average as a rough ceiling.
-  const measured = !!load.criblCores && !!load.cpuWorkers;
+  const measured = load.criblCores !== undefined && !!load.cpuWorkers;
   // When only some Workers were asked, assume the rest are similar.
   const cores = measured ? (load.criblCores! * load.workers) / load.cpuWorkers! : (load.busyCores ?? 0);
   const estimatedCores = estimatedCpu === undefined ? undefined : estimatedCpu / rangeSeconds;
@@ -437,7 +440,10 @@ function WorkerCheck({
   return (
     <div className="drawer-section">
       <div className="figure-row">
-        <Figure label="Workers" value={`${fmtInt(load.workers)}, ${fmtInt(load.cores)} cores`} />
+        <Figure
+          label="Workers"
+          value={`${fmtInt(load.workers)}, ${fmtInt(load.cores)} ${load.cores === 1 ? 'core' : 'cores'}`}
+        />
         <Figure
           label={measured ? 'CPU used by Cribl' : 'Load average'}
           value={`${fmtSeconds(cores)} cores${load.cores > 0 ? ` (${fmtPercent(cores / load.cores)})` : ''}`}

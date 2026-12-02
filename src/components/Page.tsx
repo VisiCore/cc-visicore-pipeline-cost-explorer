@@ -4,14 +4,12 @@ import {
   Breadcrumb,
   Breadcrumbs,
   Button,
-  IconButton,
   PageHeader,
   Popover,
   Progress,
   SelectField,
   Tag,
   Text,
-  TextField,
   ToggleButtonGroup,
 } from '@capra/core';
 import { ChevronDown, ClockOutlined } from '@capra/icons';
@@ -21,8 +19,7 @@ import { QUICK_RANGES, quickKey, quickRange, rangeLabel } from '../lib/timeRange
 
 function HeaderControls() {
   const { groups, groupId, setGroupId, range, setRange } = useAppData();
-  // The picker has no way to be closed from inside, so applying a range remounts it shut.
-  const [pickerKey, setPickerKey] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const active = quickKey(range);
   return (
     <div className="header-controls">
@@ -38,29 +35,27 @@ function HeaderControls() {
         />
       </div>
       <Popover
-        key={pickerKey}
+        isOpen={pickerOpen}
+        onOpenChange={setPickerOpen}
         content={
           <RangePicker
             range={range}
             onApply={(next) => {
               setRange(next);
-              setPickerKey((k) => k + 1);
+              setPickerOpen(false);
             }}
           />
         }
       >
-        <div className="header-range">
-          <div className={range.kind === 'absolute' ? 'header-range-field wide' : 'header-range-field'}>
-            <TextField
-              aria-label="Time range"
-              size="sm"
-              readOnly
-              value={rangeLabel(range)}
-              leadingSlot={<ClockOutlined />}
-            />
-          </div>
-          <IconButton icon={ChevronDown} aria-label="Change the time range" size="sm" variant="secondary" />
-        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          leadingIcon={ClockOutlined}
+          trailingIcon={ChevronDown}
+          aria-label={`Time range: ${rangeLabel(range)}`}
+        >
+          {rangeLabel(range)}
+        </Button>
       </Popover>
       <Tag>Local</Tag>
       <ToggleButtonGroup
@@ -69,8 +64,9 @@ function HeaderControls() {
         selectedKeys={new Set(active ? [active] : [])}
         onSelectionChange={(keys) => {
           const next = [...keys][0];
-          // Deselecting the active range is not a choice; a custom range leaves none selected.
+          // Clicking an already-selected relative quick range refreshes it up to now.
           if (next !== undefined) setRange(quickRange(String(next)));
+          else if (active) setRange(quickRange(active));
         }}
         items={QUICK_RANGES.map((token) => ({ key: token, text: token }))}
       />
@@ -99,14 +95,16 @@ export function Page({
     <>
       <PageHeader
         breadcrumbs={
-          <Breadcrumbs>
-            {parents.map((p) => (
-              <Breadcrumb key={p.href} href={p.href}>
-                {p.label}
-              </Breadcrumb>
-            ))}
-            <Breadcrumb>{title}</Breadcrumb>
-          </Breadcrumbs>
+          <div className="header-breadcrumbs" title={title}>
+            <Breadcrumbs>
+              {parents.map((p) => (
+                <Breadcrumb key={p.href} href={p.href}>
+                  {p.label}
+                </Breadcrumb>
+              ))}
+              <Breadcrumb>{title}</Breadcrumb>
+            </Breadcrumbs>
+          </div>
         }
         actions={<HeaderControls />}
       />

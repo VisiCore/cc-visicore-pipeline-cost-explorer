@@ -32,7 +32,12 @@ export function computeFates(
   packRoutes: Record<string, Route[]> = {},
 ): Record<string, Fate> {
   const byId = new Map(pipelines.filter((p) => !p.pack).map((p) => [p.id, p]));
-  const outputType = new Map(outputs.map((o) => [o.id, o.type]));
+  const outputById = new Map(outputs.map((o) => [o.id, o]));
+  const resolveOutput = (id: string | undefined): Output | undefined => {
+    const out = outputById.get(id ?? 'default');
+    if (out?.type === 'default' && out.defaultId) return outputById.get(out.defaultId) ?? out;
+    return out;
+  };
   const enabledRoutes = routes.filter((r) => !r.disabled);
   const routeById = new Map(enabledRoutes.filter((r) => r.id).map((r) => [r.id!, r]));
   const liveInputs = inputs.filter((i) => !i.disabled);
@@ -40,7 +45,12 @@ export function computeFates(
   for (const t of traffic) routeEvents.set(t.routeId, (routeEvents.get(t.routeId) ?? 0) + t.inEvents);
 
   const discardReason = (output: string | undefined, viaPipeline?: string): string | undefined => {
-    if (output && outputType.get(output) === 'devnull') return 'Sent to a DevNull Destination';
+    const resolved = resolveOutput(output);
+    if (resolved?.type === 'devnull') {
+      return !output || output === 'default'
+        ? 'Sent to the default Destination (DevNull)'
+        : 'Sent to a DevNull Destination';
+    }
     if (viaPipeline && dropsEverything(byId.get(viaPipeline))) return `Dropped by the ${viaPipeline} pipeline`;
     return undefined;
   };

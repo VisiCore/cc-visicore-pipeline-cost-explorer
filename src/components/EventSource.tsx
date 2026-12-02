@@ -38,28 +38,37 @@ export interface ReusableEvents {
  * (when offered) the events of the previous run. Render it with `EventSourceFields`.
  */
 export function useEventSource(pipeline: PipelineRow, reuse?: ReusableEvents) {
-  const { groupId, pipelines, routes, inputs, samples, samplesError } = useAppData();
+  const { groupId, pipelines, routes, inputs, outputs, packRoutes: loadedPackRoutes, samples, samplesError } = useAppData();
   const conf = pipelines.find((p) => p.key === pipeline.id);
   const choices = samples.filter((s) => (s.pack ? s.pack === pipeline.pack : !s.isPackOnly));
 
   // A Pack pipeline's traffic is decided by the Pack's own routes as well, which are fetched on demand.
-  const [packRoutes, setPackRoutes] = useState<Route[] | undefined>(pipeline.pack ? undefined : []);
+  const cachedPackRoutes = pipeline.pack ? loadedPackRoutes[pipeline.pack] : undefined;
+  const [fetchedPackRoutes, setFetchedPackRoutes] = useState<Route[]>();
+  const packRoutes = pipeline.pack ? (cachedPackRoutes ?? fetchedPackRoutes) : [];
+  const needPackRoutes = !!pipeline.pack && !cachedPackRoutes;
   useEffect(() => {
-    if (!pipeline.pack || !groupId) return;
+    if (!needPackRoutes || !pipeline.pack || !groupId) return;
     let cancelled = false;
     listRoutes(groupId, pipeline.pack)
       .catch(() => [] as Route[])
       .then((list) => {
-        if (!cancelled) setPackRoutes(list);
+        if (!cancelled) setFetchedPackRoutes(list);
       });
     return () => {
       cancelled = true;
     };
-  }, [groupId, pipeline.pack]);
+  }, [groupId, pipeline.pack, needPackRoutes]);
 
   // The plan worked out with the whole group in view is the better one; the local one covers a Pack
-  // whose routes had not been loaded yet.
-  const plan = pipeline.capture ?? (conf && packRoutes ? capturePlanFor(conf, routes, inputs, packRoutes) : undefined);
+  // whose routes had not been loaded yet, while still providing full group context for chains/outputs.
+  const allPackRoutes =
+    pipeline.pack && packRoutes ? { ...loadedPackRoutes, [pipeline.pack]: packRoutes } : loadedPackRoutes;
+  const plan =
+    pipeline.capture ??
+    (conf && packRoutes
+      ? capturePlanFor(conf, routes, inputs, packRoutes, { pipelines, outputs, packRoutes: allPackRoutes })
+      : undefined);
   const suggested = plan?.filter;
   // An edited filter keeps the suggested tap point; with no suggestion, events are tapped before routing.
   const level = plan?.level ?? 1;
@@ -166,7 +175,7 @@ export function EventSourceFields({ source }: { source: ReturnType<typeof useEve
               ? `Captures up to ${fmtInt(CAPTURE_MAX_EVENTS)} matching events from the Workers. This pipeline has functions that keep state between events, so each event is run once and a quiet pipeline is captured up to ${MAX_CAPTURES} times, ${CAPTURE_SECONDS} seconds each. Captured events are not saved.`
               : `Captures up to ${fmtInt(CAPTURE_MAX_EVENTS)} matching events from the Workers for up to ${CAPTURE_SECONDS} seconds. Captured events are not saved.`}
           </Text>
-          {(pipeline.inEvents ?? 0) === 0 && (
+          {pipeline.inEvents === 0 && (
             <Alert appearance="warning">
               No events entered this pipeline in the selected time range, so a capture may come back empty.
             </Alert>

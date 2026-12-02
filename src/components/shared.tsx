@@ -10,9 +10,11 @@ export function SeverityTag({ severity, count }: { severity: Severity | 'none'; 
   if (severity === 'none') return <>{EMPTY}</>;
   const label = SEVERITY_LABEL[severity];
   return (
-    <Tag size="sm" color={SEVERITY_COLOR[severity]}>
-      {count && count > 1 ? `${label} (${count})` : label}
-    </Tag>
+    <span className="nowrap">
+      <Tag size="sm" color={SEVERITY_COLOR[severity]}>
+        {count && count > 1 ? `${label} (${count})` : label}
+      </Tag>
+    </span>
   );
 }
 
@@ -33,9 +35,11 @@ export const RATING_LABEL: Record<Rating, string> = {
 
 export function RatingTag({ rating }: { rating: Rating }) {
   return (
-    <Tag size="sm" color={RATING_COLOR[rating]}>
-      {RATING_LABEL[rating]}
-    </Tag>
+    <span className="nowrap">
+      <Tag size="sm" color={RATING_COLOR[rating]}>
+        {RATING_LABEL[rating]}
+      </Tag>
+    </span>
   );
 }
 

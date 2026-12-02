@@ -90,6 +90,7 @@ export function inspectRegex(source: string): RegexFacts {
   const stack: RegexFrame[] = [{ alts: [[]], altStart: 0, altTexts: [] }];
   let i = 0;
   let atoms = 0;
+  let anchored = false;
   const top = () => stack[stack.length - 1];
 
   const readQuantifier = () => {
@@ -120,7 +121,8 @@ export function inspectRegex(source: string): RegexFacts {
         if (el.groupRisk) facts.nested = true;
         if (el.wild && !q.lazy) {
           facts.greedyWildcards++;
-          if (isFirst) facts.leadingWildcard = true;
+          // Only flag an unanchored top-level leading wildcard; dropping `.*` after `^` or inside a group changes behavior.
+          if (isFirst && !anchored && stack.length === 1) facts.leadingWildcard = true;
         }
         el.unbounded = true;
       }
@@ -179,6 +181,7 @@ export function inspectRegex(source: string): RegexFacts {
       i++;
       frame.altStart = i;
     } else if (c === '^' || c === '$') {
+      if (c === '^' && atoms === 0 && stack.length === 1) anchored = true;
       i++;
     } else {
       i++;
@@ -617,7 +620,12 @@ export function topSeverity(findings: Finding[]): Severity | undefined {
 const HOT_SPOT_MIN_US = 5;
 
 /** Findings that only exist once a function has been measured. */
-export function measuredFindings(usPerEvent: number, share: number, profiledFunctions: number): Finding[] {
+export function measuredFindings(
+  usPerEvent: number,
+  share: number,
+  profiledFunctions: number,
+  thresholds: { reviewUs: number; heavyUs: number } = { reviewUs: 15, heavyUs: 50 },
+): Finding[] {
   const out: Finding[] = [];
   // A large share of a pipeline that costs almost nothing is not worth anyone's attention.
   if (profiledFunctions >= 3 && share >= 0.4 && usPerEvent >= HOT_SPOT_MIN_US) {
@@ -630,7 +638,7 @@ export function measuredFindings(usPerEvent: number, share: number, profiledFunc
       ),
     );
   }
-  if (usPerEvent >= 50) {
+  if (usPerEvent >= thresholds.heavyUs) {
     out.push(
       finding(
         'high',
@@ -639,7 +647,7 @@ export function measuredFindings(usPerEvent: number, share: number, profiledFunc
         'Review the configuration findings on this function, and narrow its filter.',
       ),
     );
-  } else if (usPerEvent >= 15) {
+  } else if (usPerEvent >= thresholds.reviewUs) {
     out.push(
       finding(
         'medium',

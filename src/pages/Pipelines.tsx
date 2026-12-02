@@ -72,18 +72,20 @@ export function Pipelines() {
   const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const resetPage = () => setPage(1);
 
-  // "Profile matched" covers unprofiled pipelines that are receiving events and have something to
-  // profile with: a live capture worked out from how the pipeline is wired in, or failing that a saved sample.
-  // When throughput is unknown, traffic can't be confirmed, so only saved samples are used.
+  // "Profile matched" covers unprofiled pipelines that have enabled functions, are receiving events,
+  // and have something to profile with: a live capture worked out from how the pipeline is wired in,
+  // or failing that a saved sample. When throughput is unavailable (error or Edge Fleet), traffic can't
+  // be confirmed, so only saved samples are used.
+  const noTrafficData = !!trafficError || trafficUnknown;
   const batch = pipelineRows.filter(
     (p) =>
-      p.functionCount > 0 &&
+      p.activeFunctionCount > 0 &&
       p.profiledAt === undefined &&
-      (trafficError ? !!p.sampleId : (p.inEvents ?? 0) > 0 && (!!p.capture || !!p.sampleId)),
+      (noTrafficData ? !!p.sampleId : (p.inEvents ?? 0) > 0 && (!!p.capture || !!p.sampleId)),
   );
   const batchRequests: ProfileRequest[] = batch.map((p) => ({
     pipelineKey: p.id,
-    capture: trafficError ? undefined : p.capture,
+    capture: noTrafficData ? undefined : p.capture,
     sampleKey: p.sampleId,
   }));
   const captureCount = batchRequests.filter((r) => r.capture).length;
@@ -113,7 +115,7 @@ export function Pipelines() {
           id: 'ratingScore',
           label: 'Rating',
           allowsSorting: true,
-          render: (_v, item) => (item.functionCount === 0 ? EMPTY : <RatingTag rating={item.rating} />),
+          render: (_v, item) => (item.activeFunctionCount === 0 ? EMPTY : <RatingTag rating={item.rating} />),
         },
         {
           id: 'ratingReasons',
@@ -174,19 +176,19 @@ export function Pipelines() {
 
   return (
     <Page title="Pipelines">
-      <div className="span-4">
+      <div className="span-4 stretch">
         <MetricCard
           label="Pipelines receiving events"
           value={isLoading ? '--' : trafficUnknown ? 'Unknown' : `${fmtInt(withTraffic)} of ${fmtInt(pipelineRows.length)}`}
         />
       </div>
-      <div className="span-4">
+      <div className="span-4 stretch">
         <MetricCard
           label="Profiled pipelines"
           value={isLoading ? '--' : `${fmtInt(profiledCount)} of ${fmtInt(pipelineRows.length)}`}
         />
       </div>
-      <div className="span-4">
+      <div className="span-4 stretch">
         <MetricCard
           label="Estimated CPU time, profiled pipelines"
           value={isLoading || withCpu.length === 0 ? '--' : `${fmtSeconds(totalCpu)} s`}
@@ -265,7 +267,7 @@ export function Pipelines() {
             title="Samples could not be loaded"
             action={{ label: 'Retry', onClick: reload }}
           >
-            {`Pipelines can't be profiled until the sample list loads. ${samplesError}`}
+            {`Saved samples are unavailable; live capture still works. ${samplesError}`}
           </Alert>
         )}
         {!isLoading && !error && pipelineRows.length > 0 && filtered.length === 0 ? (
@@ -372,7 +374,7 @@ export function Pipelines() {
                   <Text variant="body-md-semibold">{p.pack ? `${p.pack} / ${p.name}` : p.name}</Text>
                 </dt>
                 <dd>
-                  {!trafficError && p.capture ? (
+                  {!noTrafficData && p.capture ? (
                     <>
                       <Text color="subtle">
                         {p.capture.through

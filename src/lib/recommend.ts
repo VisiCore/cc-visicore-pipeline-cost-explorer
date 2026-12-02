@@ -38,6 +38,22 @@ export interface MoveSuggestion {
 
 /** Only functions whose effect is the same wherever they run; sampling earlier changes what is sampled. */
 const MOVABLE = new Set(['drop', 'regex_filter']);
+/** Functions a reducer must not jump ahead of because they change event counts, keep state, or run arbitrary code. */
+const REORDER_BARRIERS = new Set([
+  ...MOVABLE,
+  'sampling',
+  'dynamic_sampling',
+  'suppress',
+  'unroll',
+  'json_unroll',
+  'xml_unroll',
+  'clone',
+  'aggregation',
+  'aggregate_metrics',
+  'rollup_metrics',
+  'chain',
+  'code',
+]);
 
 /** Fields present on an event before any function runs, so a filter using only these can run anywhere. */
 const BASE_FIELDS = new Set(['_raw', '_time', 'source', 'sourcetype', 'host', 'index', '__inputId', 'cribl_breaker']);
@@ -97,7 +113,13 @@ export function suggestMove(pipeline: Pipeline, profile: PipelineProfile): MoveS
     const removes = 1 - m.eventsOut / m.eventsIn;
     if (removes < 0.1) return;
 
-    const reads = fieldsRead(`${fn.filter ?? 'true'} ${fn.id === 'regex_filter' ? JSON.stringify(fn.conf ?? {}) : ''}`);
+    const reads = fieldsRead(fn.filter ?? 'true');
+    if (fn.id === 'regex_filter') {
+      const targetField = typeof fn.conf?.field === 'string' && fn.conf.field.trim() ? fn.conf.field.trim() : '_raw';
+      // Dotted paths depend on their top-level field (and the full path if created as a literal key).
+      reads.add(targetField);
+      if (targetField.includes('.')) reads.add(targetField.split('.')[0]);
+    }
     const baseOnly = [...reads].every((f) => BASE_FIELDS.has(f));
     let to = from;
     let savedMs = 0;
@@ -106,8 +128,8 @@ export function suggestMove(pipeline: Pipeline, profile: PipelineProfile): MoveS
       const prior = fns[i];
       if (!isActive(prior, pipeline)) continue;
       const created = fieldsCreated(prior);
-      // Stop at anything that ends processing, removes events itself, or may create a field the filter needs.
-      if (prior.final || MOVABLE.has(prior.id)) break;
+      // Stop at anything that ends processing, alters event count/state, or may create a field the filter needs.
+      if (prior.final || REORDER_BARRIERS.has(prior.id)) break;
       if (created ? [...created].some((f) => reads.has(f)) : !baseOnly) break;
       if (prior.id === 'comment') continue;
       const cost = measured.get(i);
@@ -308,7 +330,7 @@ export function ratePipeline(p: {
   if (p.functionCount === 0) return { rating: busy ? 'efficient' : 'idle', reasons: busy ? ['No functions'] : [] };
   // A pipeline known to have had no events costs nothing right now, whatever its configuration says.
   if (!p.profiled && p.inEvents !== undefined && !busy) return { rating: 'idle', reasons };
-  // Without a measurement, configuration findings alone can only say "look at this".
-  if (!p.profiled) return { rating: strong.length || mild.length ? 'review' : busy ? 'unmeasured' : 'idle', reasons };
+  // Without a measurement (including Fleets where traffic is unknown), configuration findings can only say "look at this".
+  if (!p.profiled) return { rating: strong.length || mild.length ? 'review' : 'unmeasured', reasons };
   return { rating: strong.length ? 'inefficient' : mild.length ? 'review' : 'efficient', reasons };
 }

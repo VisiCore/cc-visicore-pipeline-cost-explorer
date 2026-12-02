@@ -98,6 +98,8 @@ export interface Route {
 export interface Output {
   id: string;
   type: string;
+  /** Target Destination ID when `type === 'default'`. */
+  defaultId?: string | null;
   /** Post-processing pipeline, applied just before events are sent. */
   pipeline?: string | null;
 }

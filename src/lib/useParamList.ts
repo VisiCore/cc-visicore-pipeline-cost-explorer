@@ -1,21 +1,35 @@
 import { useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
 /**
- * A multi-value filter stored in the URL query string (comma-separated), so a drill-down link can
- * preselect it and reload or back/forward restores it.
+ * A multi-value filter stored as repeated URL query parameters (e.g. `?severity=high&severity=medium`),
+ * avoiding double-encoding while still reading legacy comma-separated links gracefully.
  */
 export function useParamList(name: string): [string[], (next: string[]) => void] {
   const [params, setParams] = useSearchParams();
-  const raw = params.get(name) ?? '';
-  const values = useMemo(() => (raw ? raw.split(',').map(decodeURIComponent) : []), [raw]);
+  const key = params.getAll(name).join('\0');
+  const values = useMemo(() => {
+    const all = key ? key.split('\0') : [];
+    if (all.length === 1 && (all[0].includes(',') || /%[0-9a-f]{2}/i.test(all[0]))) {
+      return all[0].split(',').map(safeDecode).filter(Boolean);
+    }
+    return all.filter(Boolean);
+  }, [key]);
   const setValues = useCallback(
     (next: string[]) => {
       setParams(
         (prev) => {
           const updated = new URLSearchParams(prev);
-          if (next.length) updated.set(name, next.map(encodeURIComponent).join(','));
-          else updated.delete(name);
+          updated.delete(name);
+          for (const v of next) updated.append(name, v);
           return updated;
         },
         { replace: true },
@@ -30,7 +44,7 @@ export function useParamList(name: string): [string[], (next: string[]) => void]
 export function listQuery(filters: Record<string, string[]>): string {
   const params = new URLSearchParams();
   for (const [name, values] of Object.entries(filters)) {
-    if (values.length) params.set(name, values.map(encodeURIComponent).join(','));
+    for (const v of values) params.append(name, v);
   }
   const text = params.toString();
   return text ? `?${text}` : '';
@@ -50,5 +64,9 @@ export function criblPipelineUrl(group: { id: string; type: string }, pipeline: 
   const product = group.type === 'edge' ? 'edge' : 'stream';
   const pack = pipeline.pack ? `/p/${encodeURIComponent(pipeline.pack)}` : '';
   const path = `/${product}/m/${encodeURIComponent(group.id)}${pack}/pipelines/${encodeURIComponent(pipeline.id)}`;
-  return new URL(path, window.CRIBL_API_URL).toString();
+  try {
+    return new URL(path, window.CRIBL_API_URL).toString();
+  } catch {
+    return path;
+  }
 }
